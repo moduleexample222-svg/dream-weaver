@@ -1,26 +1,28 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useAppState } from "@/lib/storage";
+import { GoalSetup } from "@/components/GoalSetup";
+import { Dashboard } from "@/components/Dashboard";
 
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Ascend — Level up your dream goal" },
+      { name: "description", content: "Define your dream, break it into daily quests, earn points and reach 100%." },
+      { property: "og:title", content: "Ascend — Level up your dream goal" },
+      { property: "og:description", content: "Gamified productivity. Define your dream, build daily quests, level up." },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. For sites with multiple pages (About, Services, Contact, etc.),
-// create separate route files (about.tsx, services.tsx, contact.tsx) — don't put all pages in this file.
-function PlaceholderIndex() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
-}
-
 function Index() {
-  return <PlaceholderIndex />;
+  const [state, setState, hydrated] = useAppState();
+
+  if (!hydrated) return <div className="min-h-screen" />;
+
+  if (!state.goal) {
+    return <GoalSetup onSave={(goal) => setState((s) => ({ ...s, goal }))} />;
+  }
+
+  return <Dashboard state={state} setState={setState} />;
 }
