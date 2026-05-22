@@ -1,18 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAppState } from "@/lib/storage";
-import { loadUserXP } from "@/lib/profile";
+import { getDisplayNameFromMetadata, loadUserXP } from "@/lib/profile";
 import { supabase } from "@/lib/supabase";
 import { GoalSetup } from "@/components/GoalSetup";
 import { Dashboard } from "@/components/Dashboard";
+import { DisplayNamePrompt } from "@/components/DisplayNamePrompt";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Ascend — Level up your dream goal" },
-      { name: "description", content: "Define your dream, break it into daily quests, earn points and reach 100%." },
+      {
+        name: "description",
+        content: "Define your dream, break it into daily quests, earn points and reach 100%.",
+      },
       { property: "og:title", content: "Ascend — Level up your dream goal" },
-      { property: "og:description", content: "Gamified productivity. Define your dream, build daily quests, level up." },
+      {
+        property: "og:description",
+        content: "Gamified productivity. Define your dream, build daily quests, level up.",
+      },
     ],
   }),
   component: Index,
@@ -20,6 +27,9 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   const [state, setState, hydrated] = useAppState();
+  const [signedIn, setSignedIn] = useState(false);
+  const [displayName, setDisplayName] = useState("");
+  const [checkingProfile, setCheckingProfile] = useState(true);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -27,18 +37,25 @@ function Index() {
     let cancelled = false;
 
     const syncCloudXP = async () => {
-      const profile = await loadUserXP();
+      const { data } = await supabase.auth.getUser();
+      const profile = data.user ? await loadUserXP() : null;
 
-      if (!profile || cancelled) return;
+      if (cancelled) return;
 
-      setState((current) => ({ ...current, totalPoints: profile.xp }));
+      setSignedIn(Boolean(data.user));
+      setDisplayName(data.user ? getDisplayNameFromMetadata(data.user.user_metadata) : "");
+      setCheckingProfile(false);
+
+      if (profile) setState((current) => ({ ...current, totalPoints: profile.xp }));
     };
 
     syncCloudXP();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSignedIn(Boolean(session));
+      setDisplayName(session ? getDisplayNameFromMetadata(session.user.user_metadata) : "");
       syncCloudXP();
     });
 
@@ -49,6 +66,10 @@ function Index() {
   }, [hydrated, setState]);
 
   if (!hydrated) return <div className="min-h-screen" />;
+
+  if (signedIn && !checkingProfile && !displayName) {
+    return <DisplayNamePrompt onComplete={setDisplayName} />;
+  }
 
   if (!state.goal) {
     return (
@@ -71,5 +92,5 @@ function Index() {
     );
   }
 
-  return <Dashboard state={state} setState={setState} />;
+  return <Dashboard state={state} setState={setState} displayName={displayName} />;
 }

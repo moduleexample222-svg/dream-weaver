@@ -43,6 +43,14 @@ type SignalMessage = {
   candidate?: RTCIceCandidateInit;
 };
 
+type PeerContext = {
+  peer: RTCPeerConnection;
+  makingOffer: boolean;
+  ignoreOffer: boolean;
+  isSettingRemoteAnswerPending: boolean;
+  polite: boolean;
+};
+
 const participantStorageKey = "ascend.session.participant";
 
 function getParticipantId() {
@@ -95,7 +103,7 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const cameraActiveRef = useRef(false);
-  const peersRef = useRef(new Map<string, RTCPeerConnection>());
+  const peersRef = useRef(new Map<string, PeerContext>());
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const participantsRef = useRef<ParticipantPresence[]>([]);
   const [participants, setParticipants] = useState<ParticipantPresence[]>([]);
@@ -177,15 +185,42 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
     );
   };
 
-  const getPeer = (remoteId: string) => {
+  const getPeerContext = (remoteId: string) => {
     const existing = peersRef.current.get(remoteId);
     if (existing) return existing;
 
     const peer = new RTCPeerConnection({
       iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
     });
+    const context: PeerContext = {
+      peer,
+      makingOffer: false,
+      ignoreOffer: false,
+      isSettingRemoteAnswerPending: false,
+      polite: participantId > remoteId,
+    };
 
     if (localStreamRef.current) attachLocalStreamToPeer(peer, localStreamRef.current);
+
+    peer.onnegotiationneeded = async () => {
+      if (context.makingOffer) return;
+
+      try {
+        context.makingOffer = true;
+        await peer.setLocalDescription();
+        if (!peer.localDescription) return;
+
+        broadcastSignal({
+          to: remoteId,
+          type: peer.localDescription.type as "offer" | "answer",
+          description: peer.localDescription,
+        });
+      } catch (error) {
+        console.error(error);
+      } finally {
+        context.makingOffer = false;
+      }
+    };
 
     peer.onicecandidate = (event) => {
       if (!event.candidate) return;
@@ -208,15 +243,32 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
       }
     };
 
-    peersRef.current.set(remoteId, peer);
-    return peer;
+    peersRef.current.set(remoteId, context);
+    return context;
   };
 
-  const createOffer = async (remoteId: string) => {
-    const peer = getPeer(remoteId);
-    const offer = await peer.createOffer();
-    await peer.setLocalDescription(offer);
-    broadcastSignal({ to: remoteId, type: "offer", description: offer });
+  const getPeer = (remoteId: string) => getPeerContext(remoteId).peer;
+
+  const requestNegotiation = async (remoteId: string) => {
+    const context = getPeerContext(remoteId);
+    const { peer } = context;
+    if (context.makingOffer || peer.signalingState !== "stable") return;
+
+    try {
+      context.makingOffer = true;
+      await peer.setLocalDescription();
+      if (!peer.localDescription) return;
+
+      broadcastSignal({
+        to: remoteId,
+        type: peer.localDescription.type as "offer" | "answer",
+        description: peer.localDescription,
+      });
+    } catch (error) {
+      console.error(error);
+    } finally {
+      context.makingOffer = false;
+    }
   };
 
   const handleSignal = async (message: SignalMessage) => {
@@ -231,19 +283,33 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
       return;
     }
 
-    const peer = getPeer(message.from);
+    const context = getPeerContext(message.from);
+    const { peer } = context;
 
-    if (message.type === "offer" && message.description) {
-      await peer.setRemoteDescription(message.description);
-      await flushPendingIce(message.from, peer);
-      const answer = await peer.createAnswer();
-      await peer.setLocalDescription(answer);
-      broadcastSignal({ to: message.from, type: "answer", description: answer });
-    }
+    if (message.description) {
+      const readyForOffer =
+        !context.makingOffer &&
+        (peer.signalingState === "stable" || context.isSettingRemoteAnswerPending);
+      const offerCollision = message.description.type === "offer" && !readyForOffer;
 
-    if (message.type === "answer" && message.description) {
+      context.ignoreOffer = !context.polite && offerCollision;
+      if (context.ignoreOffer) return;
+
+      context.isSettingRemoteAnswerPending = message.description.type === "answer";
       await peer.setRemoteDescription(message.description);
+      context.isSettingRemoteAnswerPending = false;
       await flushPendingIce(message.from, peer);
+
+      if (message.description.type === "offer") {
+        await peer.setLocalDescription();
+        if (!peer.localDescription) return;
+
+        broadcastSignal({
+          to: message.from,
+          type: peer.localDescription.type as "offer" | "answer",
+          description: peer.localDescription,
+        });
+      }
     }
 
     if (message.type === "ice" && message.candidate) {
@@ -253,7 +319,11 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
         return;
       }
 
-      await peer.addIceCandidate(new RTCIceCandidate(message.candidate));
+      try {
+        await peer.addIceCandidate(new RTCIceCandidate(message.candidate));
+      } catch (error) {
+        if (!context.ignoreOffer) throw error;
+      }
     }
   };
 
@@ -281,7 +351,7 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
 
         if (cameraActiveRef.current) {
           newPeers.forEach((participant) => {
-            void createOffer(participant.participantId);
+            void requestNegotiation(participant.participantId);
           });
         }
       })
@@ -297,7 +367,7 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
 
     return () => {
       localStreamRef.current?.getTracks().forEach((track) => track.stop());
-      peers.forEach((peer) => peer.close());
+      peers.forEach(({ peer }) => peer.close());
       peers.clear();
       pendingIce.clear();
       void supabase.removeChannel(channel);
@@ -310,10 +380,6 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
     trackPresence();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayName, selectedCategory, cameraActive, localXP, localLevelInfo]);
-
-  useEffect(() => {
-    if (localVideoRef.current) localVideoRef.current.srcObject = localStream;
-  }, [cameraOpen, localStream]);
 
   const startCamera = async () => {
     setCameraError("");
@@ -341,12 +407,8 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
 
       localStreamRef.current = stream;
       setLocalStream(stream);
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = stream;
-        await localVideoRef.current.play();
-      }
 
-      peersRef.current.forEach((peer) => {
+      peersRef.current.forEach(({ peer }) => {
         attachLocalStreamToPeer(peer, stream);
       });
 
@@ -356,7 +418,7 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
       await Promise.all(
         participantsRef.current
           .filter((participant) => participant.participantId !== participantId)
-          .map((participant) => createOffer(participant.participantId)),
+          .map((participant) => requestNegotiation(participant.participantId)),
       );
     } catch (error) {
       setCameraError(getCameraErrorMessage(error));
@@ -371,7 +433,7 @@ export function SessionRoomBoard({ sessionId, categories, localXP }: Props) {
     localStreamRef.current = null;
     setLocalStream(null);
     if (localVideoRef.current) localVideoRef.current.srcObject = null;
-    peersRef.current.forEach((peer) => {
+    peersRef.current.forEach(({ peer }) => {
       peer.getSenders().forEach((sender) => {
         if (sender.track) peer.removeTrack(sender);
       });
@@ -629,9 +691,24 @@ function CameraWindow({
   const windowRef = nodeRef ?? internalNodeRef;
 
   useEffect(() => {
-    if (!ref.current) return;
-    ref.current.srcObject = stream ?? null;
-    if (stream) void ref.current.play();
+    const video = ref.current;
+    if (!video) return;
+
+    let cancelled = false;
+    if (video.srcObject !== stream) {
+      video.srcObject = stream ?? null;
+    }
+
+    if (stream) {
+      void video.play().catch((error: unknown) => {
+        if (cancelled || isInterruptedPlayError(error)) return;
+        console.error(error);
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [ref, stream]);
 
   const content = (
@@ -666,6 +743,7 @@ function CameraWindow({
         <div className="relative aspect-video min-h-[180px]">
           <video
             ref={ref}
+            autoPlay
             muted={Boolean(videoRef)}
             playsInline
             className={`h-full w-full object-cover ${active ? "block" : "hidden"}`}
@@ -708,4 +786,10 @@ function getCameraErrorMessage(error: unknown) {
   if (error instanceof Error && error.message) return error.message;
 
   return "Camera permission was blocked or no camera was found.";
+}
+
+function isInterruptedPlayError(error: unknown) {
+  if (!(error instanceof DOMException)) return false;
+
+  return error.name === "AbortError" || error.message.includes("interrupted");
 }

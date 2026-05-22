@@ -7,6 +7,16 @@ type Profile = {
   level: number;
 };
 
+export function getDisplayNameFromMetadata(metadata?: Record<string, unknown> | null) {
+  const preferredName = metadata?.preferred_name;
+  if (typeof preferredName === "string" && preferredName.trim()) return preferredName.trim();
+
+  const fullName = metadata?.full_name ?? metadata?.name;
+  if (typeof fullName === "string" && fullName.trim()) return fullName.trim();
+
+  return "";
+}
+
 export async function ensureUserProfile() {
   const {
     data: { user },
@@ -50,6 +60,33 @@ export async function loadUserXP() {
     xp: profile.xp ?? 0,
     level: profile.level ?? 1,
   };
+}
+
+export async function loadPreferredDisplayName() {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return "";
+
+  return getDisplayNameFromMetadata(user.user_metadata);
+}
+
+export async function savePreferredDisplayName(name: string) {
+  const displayName = name.trim();
+  if (!displayName) throw new Error("Enter what you want us to call you.");
+
+  const { data, error } = await supabase.auth.updateUser({
+    data: {
+      preferred_name: displayName,
+      name: displayName,
+      full_name: displayName,
+    },
+  });
+
+  if (error) throw error;
+
+  return getDisplayNameFromMetadata(data.user.user_metadata);
 }
 
 export async function saveUserXP(xp: number) {

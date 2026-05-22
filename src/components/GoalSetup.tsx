@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/lib/supabase";
-import { ensureUserProfile } from "@/lib/profile";
+import { ensureUserProfile, getDisplayNameFromMetadata } from "@/lib/profile";
+import { DisplayNamePrompt } from "@/components/DisplayNamePrompt";
 
 export function GoalSetup({
   initialGoal = "",
@@ -16,6 +17,7 @@ export function GoalSetup({
 }) {
   const [val, setVal] = useState(initialGoal);
   const [googleSignedIn, setGoogleSignedIn] = useState(false);
+  const [needsDisplayName, setNeedsDisplayName] = useState(false);
   const [signInError, setSignInError] = useState("");
 
   useEffect(() => {
@@ -23,7 +25,12 @@ export function GoalSetup({
 
     supabase.auth.getSession().then(async ({ data }) => {
       if (data.session) await ensureUserProfile();
-      if (mounted) setGoogleSignedIn(Boolean(data.session));
+      if (mounted) {
+        setGoogleSignedIn(Boolean(data.session));
+        setNeedsDisplayName(
+          Boolean(data.session && !getDisplayNameFromMetadata(data.session.user.user_metadata)),
+        );
+      }
     });
 
     const {
@@ -31,6 +38,9 @@ export function GoalSetup({
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session) void ensureUserProfile();
       setGoogleSignedIn(Boolean(session));
+      setNeedsDisplayName(
+        Boolean(session && !getDisplayNameFromMetadata(session.user.user_metadata)),
+      );
     });
 
     return () => {
@@ -51,6 +61,10 @@ export function GoalSetup({
 
     if (error) setSignInError(error.message);
   };
+
+  if (googleSignedIn && needsDisplayName) {
+    return <DisplayNamePrompt onComplete={() => setNeedsDisplayName(false)} />;
+  }
 
   return (
     <div
@@ -94,7 +108,10 @@ export function GoalSetup({
         {googleSignedIn && (
           <>
             <div className="mt-6 rounded-3xl bg-black p-4 shadow-xl">
-              <p className="text-lg font-normal text-white md:text-xl" style={{ fontFamily: "UntoldStory" }}>
+              <p
+                className="text-lg font-normal text-white md:text-xl"
+                style={{ fontFamily: "UntoldStory" }}
+              >
                 Close your eyes. Picture the person you&apos;re working towards.....
               </p>
             </div>

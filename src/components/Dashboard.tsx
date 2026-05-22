@@ -26,9 +26,10 @@ import { Button } from "./ui/button";
 type Props = {
   state: AppState;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
+  displayName?: string;
 };
 
-export function Dashboard({ state, setState }: Props) {
+export function Dashboard({ state, setState, displayName = "" }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(state.goal);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
@@ -172,7 +173,15 @@ export function Dashboard({ state, setState }: Props) {
     );
 
   if (chapterIntroLevel) {
-    return <ChapterIntro level={chapterIntroLevel} onNext={() => setChapterIntroLevel(null)} />;
+    return (
+      <ChapterIntro
+        level={chapterIntroLevel}
+        goal={state.goal}
+        displayName={displayName}
+        onGoalChange={(goal) => setState((s) => ({ ...s, goal, draftGoal: goal }))}
+        onNext={() => setChapterIntroLevel(null)}
+      />
+    );
   }
 
   return (
@@ -183,7 +192,11 @@ export function Dashboard({ state, setState }: Props) {
       <div className="mx-auto max-w-7xl px-6 py-10 md:py-14">
         <header className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
           <div className="level-fall-item flex-1" style={{ animationDelay: "0ms" }}>
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs uppercase tracking-widest text-white backdrop-blur">
+            {displayName && (
+              <div className="text-3xl font-black text-white md:text-5xl">Hi, {displayName}</div>
+            )}
+
+            <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs uppercase tracking-widest text-white backdrop-blur">
               <Target className="size-3" /> Your dream
             </div>
 
@@ -476,7 +489,29 @@ function getChapterTitle(level: number) {
   return "";
 }
 
-function ChapterIntro({ level, onNext }: { level: number; onNext: () => void }) {
+function ChapterIntro({
+  level,
+  goal,
+  displayName,
+  onGoalChange,
+  onNext,
+}: {
+  level: number;
+  goal: string;
+  displayName?: string;
+  onGoalChange: (goal: string) => void;
+  onNext: () => void;
+}) {
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [draftGoal, setDraftGoal] = useState(goal);
+
+  const saveGoal = () => {
+    const nextGoal = draftGoal.trim() || goal;
+    onGoalChange(nextGoal);
+    setDraftGoal(nextGoal);
+    setEditingGoal(false);
+  };
+
   return (
     <div
       className="flex min-h-screen flex-col items-center justify-center px-6 py-16 text-center text-white"
@@ -493,6 +528,36 @@ function ChapterIntro({ level, onNext }: { level: number; onNext: () => void }) 
         style={{ fontFamily: '"Caudex", serif' }}
       >
         {getChapterTitle(level)}
+      </div>
+
+      <div className="mt-8 w-full max-w-3xl rounded-3xl border-2 border-black bg-white p-5 text-black shadow-xl">
+        {displayName && <div className="text-3xl font-black">Hi, {displayName}</div>}
+        <div className="mt-3 flex items-start gap-3 text-left">
+          {editingGoal ? (
+            <Textarea
+              value={draftGoal}
+              onChange={(event) => setDraftGoal(event.target.value)}
+              rows={4}
+              className="min-h-28 flex-1 resize-none rounded-xl border-2 border-black bg-white text-base font-bold text-black"
+              style={{ fontFamily: '"Roboto Mono", monospace' }}
+            />
+          ) : (
+            <div
+              className="min-w-0 flex-1 text-base font-bold leading-relaxed md:text-lg"
+              style={{ fontFamily: '"Roboto Mono", monospace' }}
+            >
+              {goal}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={editingGoal ? saveGoal : () => setEditingGoal(true)}
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/10 text-black hover:bg-black/20"
+            aria-label={editingGoal ? "Save goal" : "Edit goal"}
+          >
+            {editingGoal ? <Check className="size-4" /> : <Pencil className="size-4" />}
+          </button>
+        </div>
       </div>
 
       <div className="mt-12 flex flex-wrap items-center justify-center gap-4">

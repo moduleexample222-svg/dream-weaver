@@ -3,14 +3,12 @@ import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppState, uid } from "@/lib/storage";
+import { loadPreferredDisplayName } from "@/lib/profile";
 import { Check, Home, Pencil } from "lucide-react";
 
 export const Route = createFileRoute("/welcome")({
   head: () => ({
-    meta: [
-      { title: "Welcome — Ascend" },
-      { name: "description", content: "First step intro" },
-    ],
+    meta: [{ title: "Welcome — Ascend" }, { name: "description", content: "First step intro" }],
   }),
   component: Welcome,
 });
@@ -22,12 +20,17 @@ function Welcome() {
   const [createdCategoryIds, setCreatedCategoryIds] = useState<string[]>([]);
   const [editingVision, setEditingVision] = useState(false);
   const [draftVision, setDraftVision] = useState(state.goal);
+  const [displayName, setDisplayName] = useState("");
   const [showAimScreen, setShowAimScreen] = useState(false);
   const [showChapterIntro, setShowChapterIntro] = useState(false);
 
   useEffect(() => {
     if (!editingVision) setDraftVision(state.goal);
   }, [editingVision, state.goal]);
+
+  useEffect(() => {
+    loadPreferredDisplayName().then(setDisplayName);
+  }, []);
 
   const updateStep = (index: number, value: string) => {
     setSteps((current) => current.map((step, i) => (i === index ? value : step)));
@@ -52,7 +55,13 @@ function Welcome() {
   const questNames = steps.map((step) => step.trim()).filter(Boolean);
 
   const continueToAimScreen = () => {
-    const newCategories = questNames.map((name) => ({ id: uid(), name, emoji: "✨", aim: "", tasks: [] }));
+    const newCategories = questNames.map((name) => ({
+      id: uid(),
+      name,
+      emoji: "✨",
+      aim: "",
+      tasks: [],
+    }));
 
     setState((current) => ({
       ...current,
@@ -61,8 +70,10 @@ function Welcome() {
 
     setCreatedCategoryIds(newCategories.map((category) => category.id));
     setAims((current) =>
-      questNames.map((_, index) =>
-        current[index] ?? (index === 0 ? "I aim to sell 2 paintings at the end of this week" : ""),
+      questNames.map(
+        (_, index) =>
+          current[index] ??
+          (index === 0 ? "I aim to sell 2 paintings at the end of this week" : ""),
       ),
     );
     setShowAimScreen(true);
@@ -123,6 +134,36 @@ function Welcome() {
           Chapter I : Ordinary World
         </div>
 
+        <div className="mt-8 w-full max-w-3xl rounded-3xl border-2 border-black bg-white p-5 text-black shadow-xl">
+          {displayName && <div className="text-3xl font-black">Hi, {displayName}</div>}
+          <div className="mt-3 flex items-start gap-3 text-left">
+            {editingVision ? (
+              <Textarea
+                value={draftVision}
+                onChange={(event) => setDraftVision(event.target.value)}
+                rows={4}
+                className="min-h-28 flex-1 resize-none rounded-xl border-2 border-black bg-white text-base font-bold text-black"
+                style={{ fontFamily: '"Roboto Mono", monospace' }}
+              />
+            ) : (
+              <div
+                className="min-w-0 flex-1 text-base font-bold leading-relaxed md:text-lg"
+                style={{ fontFamily: '"Roboto Mono", monospace' }}
+              >
+                {state.goal}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={editingVision ? saveVision : () => setEditingVision(true)}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/10 text-black hover:bg-black/20"
+              aria-label={editingVision ? "Save vision" : "Edit vision"}
+            >
+              {editingVision ? <Check className="size-4" /> : <Pencil className="size-4" />}
+            </button>
+          </div>
+        </div>
+
         <div className="mt-12 flex flex-wrap items-center justify-center gap-4">
           <button
             type="button"
@@ -137,7 +178,9 @@ function Welcome() {
   }
 
   if (showAimScreen) {
-    const displayQuests = questNames.length ? questNames : state.categories.map((category) => category.name);
+    const displayQuests = questNames.length
+      ? questNames
+      : state.categories.map((category) => category.name);
 
     return (
       <div
@@ -164,7 +207,8 @@ function Welcome() {
             className="mb-8 max-w-5xl text-2xl font-bold leading-snug text-white md:text-3xl"
             style={{ fontFamily: '"Roboto Mono", monospace' }}
           >
-            It's important to be specific with your plans, what do you aim to achieve at the end of each of these quests?
+            It's important to be specific with your plans, what do you aim to achieve at the end of
+            each of these quests?
           </div>
 
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
@@ -246,8 +290,12 @@ function Welcome() {
             </button>
           </div>
         )}
-        <div className="text-2xl font-bold text-white" style={{ fontFamily: '"Roboto Mono", monospace' }}>
-          You have now made the first step : it is now time to break down your progress into goals that will help you reach them.
+        <div
+          className="text-2xl font-bold text-white"
+          style={{ fontFamily: '"Roboto Mono", monospace' }}
+        >
+          You have now made the first step : it is now time to break down your progress into goals
+          that will help you reach them.
         </div>
       </div>
 
